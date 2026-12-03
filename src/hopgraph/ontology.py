@@ -127,3 +127,19 @@ def validate_extraction(x: ChunkExtraction, chunk_id: str, chunk_text: str) -> l
         if _squash(r.evidence) not in squashed_chunk:
             errors.append(f"{where}: evidence must be a verbatim quote from the chunk")
     return errors
+
+
+def salvage_extraction(
+    x: ChunkExtraction, chunk_id: str, chunk_text: str
+) -> tuple[ChunkExtraction, list[str]]:
+    """Keep only the relations that pass validation on their own; return the cleaned extraction and the errors
+    of the relations dropped.
+
+    Used after the model has exhausted its retries: one paraphrased evidence quote should cost that one edge,
+    not every verified edge in the chunk. Precision is unchanged, since nothing unverified is kept.
+    """
+    kept, dropped = [], []
+    for r in x.relations:
+        errs = validate_extraction(x.model_copy(update={"relations": [r]}), chunk_id, chunk_text)
+        (dropped.extend(errs) if errs else kept.append(r))
+    return x.model_copy(update={"relations": kept}), dropped

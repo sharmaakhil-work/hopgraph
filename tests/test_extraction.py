@@ -95,3 +95,15 @@ def test_haiku_gets_no_effort_param(fake_llm):
         model="claude-haiku-4-5", system="s", user="u", output=ChunkExtraction, purpose="t", effort="low"
     )
     assert "effort" not in llm.client.messages.requests[0]["output_config"]
+
+
+def test_salvage_keeps_verified_relations_and_drops_the_rest():
+    from hopgraph.ontology import salvage_extraction
+
+    good = extraction()
+    bad = extraction(evidence="TSMC builds every NVIDIA chip")  # paraphrase, not in the chunk
+    x = ChunkExtraction.model_validate({**good, "relations": good["relations"] + bad["relations"]})
+    cleaned, dropped = salvage_extraction(x, CHUNK_ID, TEXT)
+    assert [r.evidence for r in cleaned.relations] == [good["relations"][0]["evidence"]]
+    assert len(dropped) == 1 and "verbatim" in dropped[0]
+    assert validate_extraction(cleaned, CHUNK_ID, TEXT) == []

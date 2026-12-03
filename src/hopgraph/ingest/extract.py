@@ -16,7 +16,7 @@ from hopgraph.ingest.chunk import doc_hash
 from hopgraph.ingest.prompts import EXTRACTION_SYSTEM, PROMPT_VERSION, extraction_user_message
 from hopgraph.llm import LLM, BudgetExceeded, StructuredOutputError, Usage, strict_schema
 from hopgraph.models import Chunk, Document
-from hopgraph.ontology import ChunkExtraction, validate_extraction
+from hopgraph.ontology import ChunkExtraction, salvage_extraction, validate_extraction
 
 MAX_TOKENS = 4096
 
@@ -76,10 +76,25 @@ class Extractor:
                 validator=lambda x: validate_extraction(x, chunk.id, chunk.text),
             )
         except StructuredOutputError as e:
-            self._log_failure(chunk, e.errors)
-            return None, None
+            x = self._salvage(e.last_text, chunk)
+            self._log_failure(chunk, e.errors if x is None else [f"salvaged: {m}" for m in e.errors])
+            if x is None:
+                return None, None
+            usage = None
         self.cache.put(doc, chunk.id, x)
         return x, usage
+
+    @staticmethod
+    def _salvage(text: str | None, chunk: Chunk) -> ChunkExtraction | None:
+        """After the last retry, keep the relations that verify and drop the rest; None if unparseable."""
+        if not text:
+            return None
+        try:
+            x = ChunkExtraction.model_validate_json(text)
+        except ValueError:
+            return None
+        cleaned, _ = salvage_extraction(x, chunk.id, chunk.text)
+        return cleaned
 
     def run(self, docs: list[Document], chunks: list[Chunk], workers: int = 4) -> ExtractStats:
         by_id = {d.doc_id: d for d in docs}

@@ -40,9 +40,10 @@ class BudgetExceeded(RuntimeError):
 
 
 class StructuredOutputError(RuntimeError):
-    def __init__(self, message: str, errors: list[str]):
+    def __init__(self, message: str, errors: list[str], last_text: str | None = None):
         super().__init__(message)
         self.errors = errors
+        self.last_text = last_text  # the final attempt's raw output, for callers that can salvage part of it
 
 
 def strict_schema(model: type[BaseModel]) -> dict:
@@ -205,6 +206,7 @@ class LLM:
         messages: list[dict] = [{"role": "user", "content": user}]
         total = Usage(model=model)
         errors: list[str] = []
+        text: str | None = None
         for _attempt in range(max_retries + 1):
             self.meter.check()
             params = self.request_params(
@@ -236,7 +238,7 @@ class LLM:
                     + "\nReturn the corrected full JSON.",
                 },
             ]
-        raise StructuredOutputError(f"{purpose}: invalid after {max_retries + 1} attempts", errors)
+        raise StructuredOutputError(f"{purpose}: invalid after {max_retries + 1} attempts", errors, text)
 
     @staticmethod
     def _validate(text: str, output: type[T], validator: Callable[[T], list[str]] | None) -> list[str]:

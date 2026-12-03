@@ -104,6 +104,10 @@ def ingest(
     max_usd: Annotated[float | None, typer.Option(help="Hard spend cap for this run")] = None,
     batch: Annotated[bool, typer.Option(help="Use the Message Batches API (50% cheaper, async)")] = False,
     workers: int = 4,
+    form: Annotated[
+        str | None, typer.Option(help="Only extract filings of this form, e.g. DEF 14A or 10-K")
+    ] = None,
+    tickers: Annotated[str | None, typer.Option(help="Only extract these tickers, comma-separated")] = None,
 ):
     """Chunk filings and extract entities/relationships with Claude (cached by document hash)."""
     from hopgraph.ingest.chunk import write_chunks
@@ -111,7 +115,19 @@ def ingest(
 
     s = get_settings()
     docs, chunks = _docs_and_chunks(limit)
-    write_chunks(chunks, s.chunks_path)
+    write_chunks(chunks, s.chunks_path)  # always the whole corpus, so partial runs never shrink it
+    if form or tickers:
+        norm = lambda f: f.replace(" ", "").upper()  # noqa: E731
+        wanted = {t.strip().upper() for t in tickers.split(",")} if tickers else None
+        docs = [
+            d
+            for d in docs
+            if (not form or norm(d.form) == norm(form)) and (wanted is None or d.ticker.upper() in wanted)
+        ]
+        ids = {d.doc_id for d in docs}
+        chunks = [c for c in chunks if c.doc_id in ids]
+        if not docs:
+            raise typer.Exit("No filings match --form/--tickers.")
     cap = max_usd if max_usd is not None else s.max_usd
     ex = Extractor(
         _llm("ingest", cap),

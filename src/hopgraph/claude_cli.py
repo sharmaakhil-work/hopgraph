@@ -8,6 +8,7 @@ What differs from the API, and is reported wherever results are published:
 - Token usage comes from the CLI's own accounting, so cost is an API-equivalent estimate.
 - Wall-clock latency includes starting a CLI process for every call.
 - No Message Batches; prompt caching is whatever the CLI does on its own.
+- Extended thinking is switched off unless the call asks for an effort level, to match the API path.
 """
 
 import json
@@ -88,15 +89,21 @@ class _Messages:
         ]
         if schema:
             cmd += ["--json-schema", json.dumps(schema)]
+        env = {**os.environ, **self.extra_env}
         if effort:
             cmd += ["--effort", effort]
+        else:
+            # The CLI turns extended thinking on by default; the API path never sends it for these
+            # calls. Left on, it multiplied output tokens (and time) several times over.
+            cmd += ["--settings", json.dumps({"alwaysThinkingEnabled": False})]
+            env["MAX_THINKING_TOKENS"] = "0"
         proc = subprocess.run(
             cmd,
             input=_flatten_messages(messages),
             capture_output=True,
             text=True,
             timeout=CLI_TIMEOUT_S,
-            env={**os.environ, **self.extra_env},
+            env=env,
         )
         try:
             out = json.loads(proc.stdout)

@@ -12,13 +12,12 @@ app = typer.Typer(
 
 
 def _llm(label: str, max_usd: float | None = None):
-    import anthropic
-
+    from hopgraph.config import make_client
     from hopgraph.llm import LLM, CostMeter
 
     s = get_settings()
     return LLM(
-        anthropic.Anthropic(),
+        make_client(s),
         CostMeter(max_usd=max_usd, ledger_path=s.reports_dir / "spend.jsonl", label=label),
     )
 
@@ -248,8 +247,7 @@ def draft_questions_cmd(per_category: int = 15):
 
 
 def _pipeline():
-    import anthropic
-
+    from hopgraph.config import make_client
     from hopgraph.db import neo4j_driver, pg_pool
     from hopgraph.pipeline import Pipeline
     from hopgraph.retrieval.entity_link import EntityLinker
@@ -259,7 +257,7 @@ def _pipeline():
     emb = _embedder()
     return Pipeline(
         s,
-        anthropic.Anthropic(),
+        make_client(s),
         neo4j_driver(s),
         pool,
         emb,

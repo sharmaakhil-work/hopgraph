@@ -14,9 +14,8 @@ class QueryRequest(BaseModel):
 
 
 def build_pipeline() -> Pipeline:
-    import anthropic
 
-    from hopgraph.config import get_settings
+    from hopgraph.config import get_settings, make_client
     from hopgraph.db import neo4j_driver, pg_pool
     from hopgraph.embeddings import BgeEmbedder
     from hopgraph.retrieval.entity_link import EntityLinker
@@ -25,7 +24,7 @@ def build_pipeline() -> Pipeline:
     pool = pg_pool(s)
     embedder = BgeEmbedder(s.embed_model, s.embed_dim)
     linker = EntityLinker.from_pg(pool, embedder, s.link_threshold)
-    return Pipeline(s, anthropic.Anthropic(), neo4j_driver(s), pool, embedder, linker)
+    return Pipeline(s, make_client(s), neo4j_driver(s), pool, embedder, linker)
 
 
 def create_app(pipeline_factory=build_pipeline) -> FastAPI:

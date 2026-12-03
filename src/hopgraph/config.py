@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     anthropic_api_key: str | None = None
+    llm_backend: str = "api"  # "api" or "claude-cli" (runs on a Claude subscription via the local CLI)
     edgar_user_agent: str = ""
 
     extract_model: str = "claude-haiku-4-5"
@@ -71,6 +72,18 @@ class Settings(BaseSettings):
     @property
     def resolution_path(self) -> Path:
         return self.data_dir / "resolution.json"
+
+
+def make_client(s: "Settings | None" = None):
+    """The Anthropic client, or the CLI stand-in when LLM_BACKEND=claude-cli."""
+    s = s or get_settings()
+    if s.llm_backend == "claude-cli":
+        from hopgraph.claude_cli import ClaudeCLIClient
+
+        return ClaudeCLIClient()
+    import anthropic
+
+    return anthropic.Anthropic()
 
 
 @lru_cache

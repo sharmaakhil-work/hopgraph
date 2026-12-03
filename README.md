@@ -11,7 +11,7 @@
 ## Benchmark
 
 <!-- BENCHMARK:START -->
-> **Status: pending.** The graph is still being built, so there are no accuracy numbers yet. When `hopgraph bench` runs, this block is regenerated with accuracy by hop count (single-hop → 3-hop, aggregation, out-of-scope refusals) for hopgraph and a vector-only baseline, plus p50/p95 latency, cost per query, and the one-time cost of building the graph. Nothing here will be filled in by hand.
+> **Status: pending.** The graph is built (all 25 proxy statements and 11 of the 25 10-Ks extracted); the benchmark question set is being drafted and its gold answers checked by hand before anything is scored. When `hopgraph bench` runs, this block is regenerated with accuracy by hop count (single-hop → 3-hop, aggregation, out-of-scope refusals) for hopgraph and a vector-only baseline, plus p50/p95 latency, cost per query, and the one-time cost of building the graph. Nothing here will be filled in by hand.
 <!-- BENCHMARK:END -->
 
 ## The problem
@@ -74,9 +74,11 @@ The central design choice is that both stores share chunk ids:
 |---|---|
 | **Corpus** | 25 semiconductor and AI-infrastructure companies (NVIDIA, AMD, Intel, Broadcom, Micron, Apple, Microsoft, Alphabet, Amazon and others), latest 10-K + proxy each: **50 filings, 6.08M characters, 2,579 chunks** |
 | **Vector index** | 2,579 chunks embedded locally with `bge-base-en-v1.5` in **130 s** on a laptop; HNSW (m=16, ef_construction=64) |
-| **Entity resolution** | **precision 1.00, recall 0.905, F1 0.95** on 64 hand-labeled name pairs (table below) |
+| **Entity resolution** | **precision 1.00 (38/38), recall 0.905 (38/42)** on 64 hand-labeled name pairs; with this few pairs the 95% intervals are wide: precision 0.91–1.00, recall 0.78–0.96 (Wilson) |
+| **Extraction** | Claude Haiku 4.5 over 1,353 chunks (25 proxies + 11 10-Ks): every relationship carries a quote the code checks verbatim against the chunk; a relationship whose quote doesn't match is dropped, not repaired. About $13 at API prices, run through the `claude` CLI (see Quickstart) |
+| **Graph** | 2,782 entities and 3,840 relationships in Neo4j after resolution, including 24 directors who sit on two or more boards inside the corpus |
 | **Graph queries** | All 11 Cypher templates run against live Neo4j, and re-running ingestion creates no duplicates (`HOPGRAPH_INTEGRATION=1 pytest`) |
-| **Tests** | 42 offline unit tests + 5 live-database integration tests |
+| **Tests** | 45 offline unit tests + 5 live-database integration tests, run in CI on every push |
 
 ## Design decisions
 
@@ -106,9 +108,9 @@ Errors go back to the model for up to two retries; anything still failing is log
 | Rules | Threshold | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|
 | normalize + acronym + embedding | 0.89 | 0.971 | 0.786 | 0.868 |
-| + descriptor rule, dotted/suffix acronyms | 0.89 | **1.000** | **0.905** | **0.950** |
+| + descriptor rule, dotted/suffix acronyms | 0.89 | **1.000** (38/38) | **0.905** (38/42) | **0.950** |
 
-These are scored on the same 64 pairs used to tune, so read them as optimistic. The remaining misses are genuinely hard: a former name (SK hynix / Hynix Semiconductor), a romanization (Jensen / Jen-Hsun Huang), a unit spelling (3nm / 3-nanometer), and a formal country name.
+These are scored on the same 64 pairs (42 same-entity, 22 different) used to tune, so read them as optimistic, and the sample is small: one more miss moves recall by 2.4 points. The remaining misses are genuinely hard: a former name (SK hynix / Hynix Semiconductor), a romanization (Jensen / Jen-Hsun Huang), a unit spelling (3nm / 3-nanometer), and a formal country name.
 
 **The model never writes Cypher.** The planner picks one of 11 templates by enum (supply chain, shared suppliers, board interlocks, path between two entities, top by degree, …) and fills typed parameters ([cypher_templates.py](src/hopgraph/retrieval/cypher_templates.py)):
 - Entity names are resolved to node ids in code and passed as query parameters.
@@ -222,7 +224,8 @@ tests/                     offline unit tests + opt-in live-database integration
 
 ## Roadmap
 
-- [ ] Full extraction run and graph build
+- [x] Graph build over all 25 proxies and 11 of 25 10-Ks
+- [ ] Extraction for the remaining 14 10-Ks
 - [ ] Retrieval recall@k report
 - [ ] Verified question set and published benchmark table
 - [ ] Incremental graph updates when a new filing lands (the per-document cache already isolates changed filings)

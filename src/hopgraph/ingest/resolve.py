@@ -114,6 +114,7 @@ DISTINGUISHING_WORDS = {
     "foundation",
 }
 SYMMETRIC = {RelType.COMPETES_WITH, RelType.PARTNERS_WITH}
+HONORIFICS = {"mr", "mrs", "ms", "miss", "dr", "prof", "sir", "dame"}
 ACRONYM_TYPES = {EntityType.COMPANY, EntityType.REGULATOR, EntityType.TECHNOLOGY, EntityType.LOCATION}
 
 
@@ -121,7 +122,21 @@ def _tokens(name: str) -> list[str]:
     s = unicodedata.normalize("NFKC", name).casefold().replace("&", " and ")
     s = re.sub(r"[’'`]s\b", "", s)
     s = re.sub(r"(?<=\b[a-z])\.(?=[a-z]\b)", "", s)  # n.v. -> nv, u.s. -> us
+    s = re.sub(r"\s*/[a-z]{2}/?$", "", s)  # EDGAR state of incorporation: "qualcomm inc/de" -> "qualcomm inc"
     return re.sub(r"[^\w\s]", " ", s).split()
+
+
+def _strip_honorific(toks: list[str]) -> list[str]:
+    return toks[1:] if len(toks) > 1 and toks[0] in HONORIFICS else toks
+
+
+US_FORMS = {"inc", "incorporated", "corp", "corporation", "co", "company"}
+
+
+def _us_form(toks: list[str], norm: str) -> bool:
+    """The filer's own name: the normalized name, optionally followed by one US corporate form."""
+    extra = toks[len(norm.split()) :]
+    return extra == [] or (len(extra) == 1 and extra[0] in US_FORMS)
 
 
 def normalize(name: str) -> str:
@@ -375,10 +390,33 @@ class Resolver:
                         continue
                     merges["embedding"] += uf.union(a, b)
 
+        # 5. after the embedding merges (so "Lisa Su" and "Lisa T. Su" are already one), proxy statements name a director in full once, then "Dr. Su" / "Mr. Anderson" afterwards.
+        # A title-plus-surname mention merges with the one full-name person sharing that surname and a
+        # company context; with zero or several candidates it is left alone.
+        people = by_type.get(EntityType.PERSON, [])
+        by_surname: dict[str, list[int]] = defaultdict(list)
+        for i in people:
+            toks = _strip_honorific(keys[i][1].split())
+            if len(toks) >= 2:
+                by_surname[toks[-1]].append(i)
+        for i in people:
+            toks = keys[i][1].split()
+            rest = _strip_honorific(toks)
+            if len(rest) != 1 or rest == toks:
+                continue
+            cands = [
+                j for j in by_surname.get(rest[0], []) if groups[keys[i]].context & groups[keys[j]].context
+            ]
+            if len({uf.find(j) for j in cands}) == 1:
+                merges["honorific"] += uf.union(i, cands[0])
+
         # clusters -> entities
         clusters: dict[int, list[int]] = defaultdict(list)
         for i in range(len(keys)):
             clusters[uf.find(i)].append(i)
+        anchor_norms: dict[str, str] = {}
+        for norm, t in self.anchors.items():
+            anchor_norms.setdefault(t, norm)
         group_to_entity: dict[tuple[EntityType, str], str] = {}
         entities: list[dict] = []
         for members in clusters.values():
@@ -390,8 +428,15 @@ class Resolver:
                 surfaces.update(g.surfaces)
                 ticker = ticker or g.ticker
                 chunk_ids |= g.chunk_ids
-            name = self._canonical(surfaces)
             etype = keys[members[0]][0]
+            name = self._canonical(surfaces, person=etype == EntityType.PERSON)
+            if ticker:  # a filer is named by its EDGAR name, not by a subsidiary merged into it
+                want = anchor_norms.get(ticker, "")
+                # "Analog Devices Inc." yes; "Analog Devices Limited" or "... Holdings B.V." (foreign
+                # subsidiaries that normalize the same) no
+                official = [s for s in surfaces if normalize(s) == want and _us_form(_tokens(s), want)]
+                if official:
+                    name = self._canonical(Counter({s: surfaces[s] for s in official}))
             eid = f"{etype.value.lower()}:{slug(normalize(name)) or slug(name)}"
             aliases = sorted({s for s in surfaces if s != name} | ({ticker} if ticker else set()))
             entities.append(
@@ -424,8 +469,12 @@ class Resolver:
         return a.norm.split()[-1] == b.norm.split()[-1] and bool(a.context & b.context)
 
     @staticmethod
-    def _canonical(surfaces: Counter) -> str:
+    def _canonical(surfaces: Counter, person: bool = False) -> str:
         ranked = sorted(surfaces.items(), key=lambda kv: (-kv[1], -len(kv[0])))
+        if person:  # "Lisa T. Su" over the more frequent "Dr. Su"
+            full = [kv for kv in ranked if _strip_honorific(_tokens(kv[0])) == _tokens(kv[0])]
+            full = [kv for kv in full if len(_tokens(kv[0])) >= 2]
+            ranked = full or ranked
         mixed = [s for s, _ in ranked if not s.isupper()]
         return mixed[0] if mixed else ranked[0][0]
 

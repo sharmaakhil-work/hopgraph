@@ -140,3 +140,23 @@ def test_descriptor_block_vetoes_embedding_merge_in_clustering():
     extractions = {"c1": _x([("Intel Corporation", "Company"), ("Intel Foundry", "Company")])}
     res = Resolver(HashEmbedder(), threshold=0.1).resolve(extractions, [_chunk("c1", "INTC")], {})
     assert len(res.entities) == 2
+
+
+def test_title_plus_surname_merges_with_the_full_name_in_the_same_filing():
+    extractions = {
+        "c1": _x(
+            [("Lisa T. Su", "Person"), ("Acme", "Company")], [("EXECUTIVE_OF", "Lisa T. Su", "Acme", 0.9)]
+        ),
+        "c2": _x([("Dr. Su", "Person"), ("Globex", "Company")], [("DIRECTOR_OF", "Dr. Su", "Globex", 0.9)]),
+        "c3": _x([("Dr. Su", "Person"), ("Initech", "Company")], [("DIRECTOR_OF", "Dr. Su", "Initech", 0.9)]),
+    }
+    # c1 and c2 are the same filer; c3 is a different filer with no shared company
+    chunks = [_chunk("c1", "ACME"), _chunk("c2", "ACME"), _chunk("c3", "INI")]
+    res = Resolver(HashEmbedder(), threshold=0.99).resolve(extractions, chunks, {})
+    su = [e for e in res.entities if e["type"] == "Person" and e["name"] == "Lisa T. Su"]
+    assert len(su) == 1 and "Dr. Su" in su[0]["aliases"]
+    assert res.stats["merges"].get("honorific") == 1
+
+
+def test_edgar_state_suffix_is_ignored():
+    assert normalize("QUALCOMM INC/DE") == normalize("Qualcomm Incorporated") == "qualcomm"
